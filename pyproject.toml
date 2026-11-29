@@ -1,0 +1,17 @@
+[project]
+name = "proteobindertriage"
+version = "0.1.0"
+description = "Selection and counter-screening for de novo binder design"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { file = "LICENSE" }
+authors = [{ name = "Jiliang Hu" }]
+dependencies = ["numpy>=1.21"]
+
+[project.optional-dependencies]
+# rescreen3.py and mpnn_more.py additionally need ColabDesign, JAX and
+# BindCraft's AlphaFold2 weights; those are installed with BindCraft itself.
+dev = ["pytest>=7"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

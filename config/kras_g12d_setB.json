@@ -1,0 +1,9 @@
+{
+    "design_path": "/work/placeholder/",
+    "binder_name": "KRASG12D_B",
+    "starting_pdb": "/work/targets/pmhc_g12d.pdb",
+    "chains": "A,B,C",
+    "target_hotspot_residues": "FILL_FROM_hotspots_pmhc.py_setB",
+    "lengths": [55, 100],
+    "number_of_final_designs": 100
+}
