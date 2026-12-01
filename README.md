@@ -1,5 +1,7 @@
 # ProteoBinderTriage
 
+[![tests](https://github.com/JLHU2021/ProteoBinderTriage/actions/workflows/tests.yml/badge.svg)](https://github.com/JLHU2021/ProteoBinderTriage/actions/workflows/tests.yml)
+
 Selection and counter-screening for de novo binder design — the decision layer
 that sits *on top of* BindCraft, AlphaFold2 and ProteinMPNN rather than another
 way to generate backbones. It does not design binders; it decides which designed

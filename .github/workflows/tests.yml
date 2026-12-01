@@ -1,0 +1,17 @@
+name: tests
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # The analysis and selection scripts need only numpy. rescreen3.py and
+      # mpnn_more.py additionally need ColabDesign, AlphaFold2 weights and a
+      # GPU, so they are not exercised here.
+      - run: pip install pytest numpy
+      - run: pytest tests/ -q
