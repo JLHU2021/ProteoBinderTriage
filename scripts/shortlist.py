@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 """
-Challenge 5 · 候选汇总与分类 / Consolidate all rescreen + contact data
+Challenge 5 · Consolidate rescreen + contact data / 候选汇总与分类
 
-把散在各批次 CSV 里的结果合成一张表，按提交策略分三类：
+Pulls the results scattered across per-batch CSVs into one table and sorts them
+into three classes:
 
-  A 类  两项都过（Δwt > 0.05 且 Δapo > 0.05）—— 三目标兼顾，优先
-  B 类  肽依赖型（Δapo > 0.15，G12D > 0.75）—— 目标 1、3 强，目标 2 放弃
-  C 类  高亲和力型（G12D > 0.85）—— 押目标 1
+  class A  both gates passed (Δwt > 0.05 and Δapo > 0.05) — all three objectives
+  class B  peptide-dependent (Δapo > 0.15, G12D > 0.75) — objectives 1 and 3
+  class C  high affinity (G12D > 0.85) — objective 1 alone
 
-组合提交的理由：ΔipTM 是未经实验校准的代用指标，单押一类风险太大。
+Why a mixed submission: ΔipTM is an uncalibrated surrogate, so betting everything
+on one class is the mistake that cannot be recovered from.
 
-注意本脚本与 final_pick.py 的 B 类门槛不同，是**有意的两段式**：
-这里用宽口径（G12D > 0.75）把所有值得一看的都列出来，供人工判断；
-final_pick.py 收紧到 0.85，因为进入 20 条提交名单的设计必须自己站得住。
-Deliberate two-stage gate — see final_pick.py.
+The B gate here is looser than final_pick.py's — this is a deliberate two-stage
+design. This script is the exploration view and is meant to surface everything
+worth a human look; final_pick.py tightens to 0.85 because a design taking one of
+twenty submission slots has to stand on its own.
+本脚本与 final_pick.py 的 B 类门槛不同，是有意的两段式。
 
-只依赖标准库，登录节点直接跑。
+Standard library only; runs on a login node. / 只依赖标准库，登录节点直接跑。
 
-用法 / Usage:
-    python3 shortlist.py                     # 默认读 ~/20261018-bindcraft
-    python3 shortlist.py --dir <路径> --csv shortlist.csv
+Usage / 用法:
+    python3 shortlist.py                     # reads $BINDER_RUN_DIR or cwd
+    python3 shortlist.py --dir <path> --csv shortlist.csv
 """
 
 import os
@@ -29,7 +32,7 @@ import argparse
 
 
 def read_rescreen(d):
-    """所有 *_rescreen.csv -> {basename: row}"""
+    """All *_rescreen.csv -> {basename: row}."""
     out = {}
     for p in sorted(glob.glob(os.path.join(d, "*_rescreen.csv"))):
         batch = os.path.basename(p).replace("_rescreen.csv", "")
@@ -37,14 +40,14 @@ def read_rescreen(d):
             for r in csv.DictReader(fh):
                 b = os.path.basename(r["file"])
                 r["batch"] = batch
-                # 同一设计可能在多批里出现，保留 Δwt 更高的那次
+                # a design can appear in several batches; keep the higher Δwt
                 if b not in out or float(r["d_iptm_wt"]) > float(out[b]["d_iptm_wt"]):
                     out[b] = r
     return out
 
 
 def read_contacts(d):
-    """所有 *_contacts.csv -> {basename: row}"""
+    """All *_contacts.csv -> {basename: row}."""
     out = {}
     for p in sorted(glob.glob(os.path.join(d, "*_contacts.csv"))):
         with open(p) as fh:
@@ -68,7 +71,7 @@ def backbone(name):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=os.environ.get("BINDER_RUN_DIR", "."),
-                    help="目录，含 *_rescreen.csv 与 *_contacts.csv / "
+                    help="dir holding *_rescreen.csv and *_contacts.csv / 含这两类 CSV 的目录 "
                          "dir holding *_rescreen.csv and *_contacts.csv "
                          "(default: $BINDER_RUN_DIR or cwd)")
     ap.add_argument("--csv", default="shortlist.csv")
@@ -76,7 +79,7 @@ def main():
 
     res = read_rescreen(args.dir)
     con = read_contacts(args.dir)
-    print(f"反筛记录 {len(res)} 条，接触记录 {len(con)} 条")
+    print(f"{len(res)} rescreen records, {len(con)} contact records / 反筛与接触记录")
 
     rows = []
     for b, r in res.items():
@@ -100,7 +103,7 @@ def main():
             "pep_abs": round(pep_pct * ncon / 100.0, 1),
         })
 
-    # ---------------------------------------------------------------- 分类
+    # ------------------------------------------------------- classification
     A = [r for r in rows if r["d_wt"] > 0.05 and r["d_apo"] > 0.05]
     A.sort(key=lambda r: -min(r["d_wt"], r["d_apo"]))
 
@@ -115,20 +118,20 @@ def main():
 
     def show(title, lst, n=25):
         print("\n" + "=" * 104)
-        print(f"{title}   共 {len(lst)} 条")
+        print(f"{title}   n={len(lst)}")
         print("=" * 104)
-        print(f"{'G12D':>6} {'Δwt':>7} {'Δapo':>7} {'肽%':>6} {'接触':>5} "
-              f"{'绝对肽':>6} {'长度':>4}  {'骨架':<14} 文件")
+        print(f"{'G12D':>6} {'Δwt':>7} {'Δapo':>7} {'pep%':>6} {'cont':>5} "
+              f"{'pepAbs':>6} {'len':>4}  {'backbone':<14} file")
         for r in lst[:n]:
             print(f"{r['g12d']:6.3f} {r['d_wt']:+7.3f} {r['d_apo']:+7.3f} "
                   f"{r['pep_pct']:6.1f} {r['contacts']:5d} {r['pep_abs']:6.1f} "
                   f"{r['len']:4d}  {r['backbone']:<14} {r['file'][:44]}")
 
-    show("A 类 · 两项都过 —— 三目标兼顾", A)
-    show("B 类 · 肽依赖型（Δapo>0.15, G12D>0.75）", B, 15)
-    show("C 类 · 高亲和力型（G12D>0.85）", C, 15)
+    show("Class A · both gates passed — all three objectives / 三目标兼顾", A)
+    show("Class B · peptide-dependent (Δapo>0.15, G12D>0.75) / 肽依赖型", B, 15)
+    show("Class C · high affinity (G12D>0.85) / 高亲和力型", C, 15)
 
-    # ---------------------------------------------------------------- 骨架统计
+    # -------------------------------------------------- per-backbone summary
     bb = {}
     for r in rows:
         k = r["backbone"]
@@ -140,15 +143,15 @@ def main():
         bb[k]["best_apo"] = max(bb[k]["best_apo"], r["d_apo"])
 
     print("\n" + "=" * 70)
-    print("按骨架统计（命中 ≥1 或已测 ≥8 条的）")
+    print("Per backbone, where hits >=1 or tested >=8 / 按骨架统计")
     print("=" * 70)
-    print(f"{'骨架':<16} {'已测':>4} {'命中':>4} {'最佳Δwt':>8} {'最佳Δapo':>9}")
+    print(f"{'backbone':<16} {'n':>4} {'hits':>4} {'bestΔwt':>8} {'bestΔapo':>9}")
     for k, v in sorted(bb.items(), key=lambda x: (-x[1]["hit"], -x[1]["best_wt"])):
         if v["hit"] or v["n"] >= 8:
             print(f"{k:<16} {v['n']:4d} {v['hit']:4d} "
                   f"{v['best_wt']:+8.3f} {v['best_apo']:+9.3f}")
 
-    # ---------------------------------------------------------------- 写出
+    # ----------------------------------------------------------- write out
     out = os.path.join(args.dir, args.csv)
     allr = A + B + C
     seen, final = set(), []
@@ -160,8 +163,8 @@ def main():
         w = csv.DictWriter(fh, fieldnames=list(final[0].keys()))
         w.writeheader()
         w.writerows(final)
-    print(f"\n已测设计共 {len(rows)} 条 -> A {len(A)} / B {len(B)} / C {len(C)}")
-    print(f"写出 {out}")
+    print(f"\n{len(rows)} designs tested -> A {len(A)} / B {len(B)} / C {len(C)}")
+    print(f"wrote {out}")
 
 
 if __name__ == "__main__":

@@ -1,21 +1,23 @@
 #!/usr/bin/env python3
 """
-Challenge 5 · 三态反筛 / Three-state rescreen
+Challenge 5 · Three-state counter-screen / 三态反筛
 
-对同一条设计序列，分别预测：
-    G12D : binder + HLA + b2m + VVVGADGVGK   <- 要结合
-    WT   : binder + HLA + b2m + VVVGAGGVGK   <- 不要结合
-    apo  : binder + HLA + b2m（无肽）          <- 不要结合
+The same design sequence is predicted against all three constructs:
+    G12D : binder + HLA + b2m + VVVGADGVGK   <- should bind
+    WT   : binder + HLA + b2m + VVVGAGGVGK   <- should not bind
+    apo  : binder + HLA + b2m, no peptide    <- should not bind
 
-三次预测**完全同协议**（同模型、同 recycles、同 initial-guess 设置），
-所以比的是差值，不受协议松紧影响。这是 Challenge 4 验证过有效的做法：
-亲本与变体在同一条件下比较，33 个变体筛掉 15 个。
+All three predictions run under one identical protocol — same models, same
+recycles, same initial-guess setting — so what is compared is the difference,
+unaffected by how strict the protocol is. This was validated on Challenge 4:
+parent and variants compared under identical conditions eliminated 15 of 33.
 
+Absolute confidence is not trustworthy here; ΔipTM is the signal.
 绝对值不可信，ΔipTM 才是信号。
 
-需要 GPU，用 sbatch 提交，不要在登录节点跑。
+Needs a GPU. Submit with sbatch; do not run on a login node.
 
-用法 / Usage:
+Usage / 用法:
   python3 rescreen3.py '<glob of design pdbs>' --out rescreen.csv
   python3 rescreen3.py 'kras_*/MPNN/Relaxed/*.pdb' --out r.csv --models 0 1
 """
@@ -28,13 +30,13 @@ import argparse
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from contacts_pmhc import load, segment          # 复用序列定位切分
+from contacts_pmhc import load, segment          # reuse the sequence-based split
 
 from colabdesign import mk_afdesign_model, clear_mem
 
 
 def binder_seq(path):
-    """从设计 PDB 取出设计链序列"""
+    """Extract the binder chain sequence from a design PDB."""
     seg = segment(load(path))
     if seg["binder"] is None:
         return None
@@ -48,34 +50,34 @@ def main():
     ap.add_argument("--out", default="/work/rescreen3.csv")
     ap.add_argument("--data-dir", default="/opt/BindCraft")
     ap.add_argument("--models", type=int, nargs="+", default=[0],
-                    help="AF2 模型编号，多个会取平均（更稳但更慢）")
+                    help="AF2 model indices; several are averaged (steadier, slower)")
     ap.add_argument("--recycles", type=int, default=3)
     ap.add_argument("--initial-guess", action="store_true",
-                    help="三态一律开启 initial guess（默认关闭，纯 de novo）")
+                    help="enable initial guess for all three states (default off, pure de novo)")
     args = ap.parse_args()
 
-    # ---------------------------------------------------------- 收集设计
+    # ------------------------------------------------- collect the designs
     files = []
     for p in args.patterns:
         files.extend(sorted(glob.glob(p)))
     if not files:
-        sys.exit("没找到文件 / no files matched")
+        sys.exit("no files matched / 没找到文件")
 
-    # 按序列去重：同一 mpnn 的 model1/model2 序列相同，只需预测一次
+    # de-duplicate by sequence: model1/model2 of one mpnn share a sequence
     seqs = {}
     for f in files:
         s = binder_seq(f)
         if s is None:
-            print(f"!! 切分失败，跳过: {f}")
+            print(f"!! segmentation failed, skipping / 切分失败: {f}")
             continue
-        seqs.setdefault(s, f)        # 保留第一个出现的文件名作代表
-    print(f"设计文件 {len(files)} 个 -> 去重后 {len(seqs)} 条序列")
+        seqs.setdefault(s, f)        # keep the first filename seen as representative
+    print(f"{len(files)} design files -> {len(seqs)} unique sequences / 去重后")
 
-    # 按长度分组：prep_inputs 依赖 binder_len，同长度可复用模型
+    # group by length: prep_inputs depends on binder_len, so one model per length
     by_len = {}
     for s, f in seqs.items():
         by_len.setdefault(len(s), []).append((s, f))
-    print("长度分布:", {k: len(v) for k, v in sorted(by_len.items())})
+    print("length distribution / 长度分布:", {k: len(v) for k, v in sorted(by_len.items())})
 
     states = [
         ("g12d", os.path.join(args.targets, "pmhc_g12d.pdb"), "A,B,C"),
@@ -84,7 +86,7 @@ def main():
     ]
     for _, p, _ in states:
         if not os.path.exists(p):
-            sys.exit(f"靶标不存在 / missing target: {p}")
+            sys.exit(f"missing target / 靶标不存在: {p}")
 
     results = {}          # seq -> {state -> metrics}
     t0 = time.time()
@@ -93,7 +95,7 @@ def main():
 
     for L in sorted(by_len):
         items = by_len[L]
-        print(f"\n===== 长度 {L}，{len(items)} 条序列 =====", flush=True)
+        print(f"\n===== length {L}, {len(items)} sequences =====", flush=True)
         for state, pdb, chains in states:
             clear_mem()
             model = mk_afdesign_model(
@@ -126,7 +128,7 @@ def main():
                       f"i_pTM {met['i_ptm']:.3f}  i_pAE {met['i_pae']:.3f}   "
                       f"[{n_pred}/{total_pred}  {el/60:.1f} min]", flush=True)
 
-    # ---------------------------------------------------------- 写出
+    # ------------------------------------------------------------ write out
     rows = []
     for s, st in results.items():
         if len(st) < 3:
@@ -152,9 +154,9 @@ def main():
         w.writerows(rows)
 
     print("\n" + "=" * 96)
-    print("按 min(ΔipTM_wt, ΔipTM_apo) 排序 —— 两个负向目标都要拉开才算数")
+    print("Ranked by min(ΔipTM_wt, ΔipTM_apo) — both off-targets must separate")
     print("=" * 96)
-    print(f"{'G12D':>7} {'WT':>7} {'apo':>7} {'Δwt':>7} {'Δapo':>7} {'长度':>5}  文件")
+    print(f"{'G12D':>7} {'WT':>7} {'apo':>7} {'Δwt':>7} {'Δapo':>7} {'len':>5}  file")
     for r in rows[:30]:
         print(f"{r['g12d_i_ptm']:7.3f} {r['wt_i_ptm']:7.3f} {r['apo_i_ptm']:7.3f} "
               f"{r['d_iptm_wt']:+7.3f} {r['d_iptm_apo']:+7.3f} {r['len']:5d}  "
@@ -163,15 +165,16 @@ def main():
     import statistics as st
     dw = [r["d_iptm_wt"] for r in rows]
     da = [r["d_iptm_apo"] for r in rows]
-    print(f"\nΔipTM_wt   中位 {st.median(dw):+.3f}  最大 {max(dw):+.3f}")
-    print(f"ΔipTM_apo  中位 {st.median(da):+.3f}  最大 {max(da):+.3f}")
-    print(f"\n两个 Δ 都 > 0.05 的设计: "
+    print(f"\nΔipTM_wt   median {st.median(dw):+.3f}  max {max(dw):+.3f}")
+    print(f"ΔipTM_apo  median {st.median(da):+.3f}  max {max(da):+.3f}")
+    print(f"\ndesigns with both Δ > 0.05 / 两个 Δ 都 > 0.05: "
           f"{sum(1 for r in rows if r['d_iptm_wt'] > 0.05 and r['d_iptm_apo'] > 0.05)}"
           f"/{len(rows)}")
-    print(f"写出 {args.out}   总耗时 {(time.time()-t0)/60:.1f} 分钟")
+    print(f"wrote {args.out}   elapsed {(time.time()-t0)/60:.1f} min")
 
-    print("\n解读提示：如果 Δ 的中位数接近 0 且最大值也在 ±0.05 内，")
-    print("说明这批设计分不开三种构建体 —— 界面以螺旋为主的设计确实没用。")
+    print("\nReading the result: if the median Δ sits near 0 and even the maximum")
+    print("is within ±0.05, this batch cannot separate the three constructs —")
+    print("a helix-dominated interface really is of no use here.")
 
 
 if __name__ == "__main__":

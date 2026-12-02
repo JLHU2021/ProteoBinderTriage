@@ -1,17 +1,24 @@
 #!/usr/bin/env python3
 """
-Challenge 5 · 对已验证骨架补采样 MPNN 序列并三态反筛
+Challenge 5 · Resample a proven backbone and counter-screen / 补采样并反筛
 
-背景：早期作业用 max_mpnn_sequences=2，只保存了每条轨迹 2 条序列。
-s944719、s579619、s931987 三个骨架各出过 1 条命中，但从未被完整采样。
-本脚本对给定轨迹 PDB 重新生成 N 条 MPNN 序列，并直接做三态反筛。
+Background: early jobs ran with max_mpnn_sequences=2, keeping only two sequences
+per trajectory. Three backbones (s944719, s579619, s931987) each produced one hit
+but were never sampled properly. Hits are a tail event of one or two per twenty,
+so four sequences cannot see them — resampling a backbone that has already
+produced is worth far more than searching for new ones.
 
-注意 mpnn_fix_interface=true 时界面残基是固定的，新序列与原序列共用
-同一套界面，差异在骨架部分。这点在解读结果时要记住。
+This script regenerates N MPNN sequences for the given trajectory PDBs and runs
+the three-state counter-screen on them directly.
 
-需要 GPU，用 sbatch 提交。
+Note: with mpnn_fix_interface=true the interface residues are fixed, so the new
+sequences share one interface with the original and differ only in the rest of the
+fold. Keep that in mind when reading the results.
+注意界面残基固定，差异在骨架部分，解读结果时要记住。
 
-用法 / Usage:
+Needs a GPU. Submit with sbatch.
+
+Usage / 用法:
   python3 mpnn_more.py '/work/traj/*.pdb' --out /work/mpnn_more.csv
   python3 mpnn_more.py '<glob>' --num 20 --models 0 1 2
 """
@@ -34,8 +41,10 @@ from contacts_pmhc import load, segment
 
 
 def interface_residues(pdb, cutoff=4.0):
-    """设计链上与靶标有接触的残基，格式 'B9,B13,...'
-    与 BindCraft 的 hotspot 定义一致（重原子距离阈值）"""
+    """Binder residues in contact with the target, as 'B9,B13,...'
+
+    Same definition BindCraft uses for hotspots: a heavy-atom distance cutoff.
+    """
     ch = load(pdb)
     seg = segment(ch)
     if seg["binder"] is None:
@@ -55,7 +64,7 @@ def interface_residues(pdb, cutoff=4.0):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("patterns", nargs="+", help="轨迹 PDB 或 glob（加引号）")
+    ap.add_argument("patterns", nargs="+", help="trajectory PDBs or a quoted glob / 轨迹 PDB 或 glob")
     ap.add_argument("--adv", default="/work/settings/adv_tight_deep.json")
     ap.add_argument("--targets", default="/work/targets")
     ap.add_argument("--out", default="/work/mpnn_more.csv")
@@ -72,23 +81,23 @@ def main():
     for p in args.patterns:
         files.extend(sorted(glob.glob(p)))
     if not files:
-        sys.exit("没找到轨迹文件 / no trajectory files matched")
-    print(f"轨迹 {len(files)} 条，每条生成 {args.num} 序列")
+        sys.exit("no trajectory files matched / 没找到轨迹文件")
+    print(f"{len(files)} trajectories, generating {args.num} sequences each")
 
-    # ------------------------------------------------ 1. 生成序列
+    # --------------------------------------------- 1. generate sequences
     gen = []          # (traj_name, idx, seq)
     for f in files:
         name = os.path.basename(f).replace(".pdb", "")
         iface, blen = interface_residues(f)
         if iface is None:
-            print(f"!! 切分失败，跳过 {name}")
+            print(f"!! segmentation failed, skipping / 切分失败: {name}")
             continue
-        print(f"\n--- {name}  设计链 {blen} aa  界面残基 {iface.count(',')+1} 个")
+        print(f"\n--- {name}  binder {blen} aa  {iface.count(',')+1} interface residues")
         print(f"    {iface}")
         try:
             out = mpnn_gen_sequence(f, "B", iface, adv)
         except Exception as e:
-            print(f"!! MPNN 失败: {e!r}")
+            print(f"!! MPNN failed / MPNN 失败: {e!r}")
             continue
         seen = set()
         for n in range(args.num):
@@ -97,12 +106,12 @@ def main():
                 continue
             seen.add(s)
             gen.append((name, n + 1, s))
-        print(f"    得到 {len(seen)} 条唯一序列")
+        print(f"    {len(seen)} unique sequences")
     if not gen:
-        sys.exit("没有生成任何序列")
-    print(f"\n合计 {len(gen)} 条序列待反筛")
+        sys.exit("no sequences were generated / 没有生成任何序列")
+    print(f"\n{len(gen)} sequences to counter-screen / 待反筛")
 
-    # ------------------------------------------------ 2. 三态反筛
+    # ------------------------------------- 2. three-state counter-screen
     states = [
         ("g12d", os.path.join(args.targets, "pmhc_g12d.pdb"), "A,B,C"),
         ("wt",   os.path.join(args.targets, "pmhc_wt.pdb"),   "A,B,C"),
@@ -117,7 +126,7 @@ def main():
     total = len(gen) * len(states) * len(args.models)
     for L in sorted(by_len):
         items = by_len[L]
-        print(f"\n===== 长度 {L}，{len(items)} 条 =====", flush=True)
+        print(f"\n===== length {L}, {len(items)} sequences =====", flush=True)
         for st, pdb, chains in states:
             clear_mem()
             m = mk_afdesign_model(protocol="binder", num_recycles=args.recycles,
@@ -139,7 +148,7 @@ def main():
                       f"i_pTM {met['i_ptm']:.3f}  "
                       f"[{done}/{total}  {(time.time()-t0)/60:.1f} min]", flush=True)
 
-    # ------------------------------------------------ 3. 汇总
+    # ------------------------------------------------------ 3. summary
     rows = []
     for (name, idx, s), st in res.items():
         if len(st) < 3:
@@ -162,21 +171,21 @@ def main():
         w_.writerows(rows)
 
     print("\n" + "=" * 92)
-    print("按 min(Δwt, Δapo) 排序")
+    print("Ranked by min(Δwt, Δapo) / 按 min(Δwt, Δapo) 排序")
     print("=" * 92)
-    print(f"{'G12D':>7} {'WT':>7} {'apo':>7} {'Δwt':>8} {'Δapo':>8} {'mpnn':>5}  轨迹")
+    print(f"{'G12D':>7} {'WT':>7} {'apo':>7} {'Δwt':>8} {'Δapo':>8} {'mpnn':>5}  trajectory")
     for r in rows[:25]:
         print(f"{r['g12d_i_ptm']:7.3f} {r['wt_i_ptm']:7.3f} {r['apo_i_ptm']:7.3f} "
               f"{r['d_iptm_wt']:+8.3f} {r['d_iptm_apo']:+8.3f} {r['mpnn']:5d}  "
               f"{r['trajectory'][:46]}")
     hit = [r for r in rows if r["d_iptm_wt"] > 0.05 and r["d_iptm_apo"] > 0.05]
-    print(f"\n两个 Δ 都 > 0.05: {len(hit)}/{len(rows)}")
+    print(f"\nboth Δ > 0.05 / 两个 Δ 都 > 0.05: {len(hit)}/{len(rows)}")
     for r in hit:
         print(f"  {r['trajectory']}_mpnn{r['mpnn']}  "
               f"G12D {r['g12d_i_ptm']:.3f}  Δwt {r['d_iptm_wt']:+.3f}  "
               f"Δapo {r['d_iptm_apo']:+.3f}")
-    print(f"\n写出 {args.out}   耗时 {(time.time()-t0)/60:.1f} 分钟")
-    print("序列在 CSV 的 seq 列，可直接用于提交。")
+    print(f"\nwrote {args.out}   elapsed {(time.time()-t0)/60:.1f} min")
+    print("Sequences are in the seq column, ready for submission.")
 
 
 if __name__ == "__main__":

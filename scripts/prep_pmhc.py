@@ -1,31 +1,33 @@
 #!/usr/bin/env python3
 """
-Challenge 5 · 靶标准备 / Target preparation for KRAS G12D pMHC
+Challenge 5 · Target preparation for KRAS G12D pMHC / 靶标准备
 
-从 7OW6 (G12D) 和 7OW5 (WT) 构建三个靶标：
-  pmhc_g12d.pdb   A(HLA) + B(b2m) + C(VVVGADGVGK)   <- 设计靶标 / design target
-  pmhc_wt.pdb     A(HLA) + B(b2m) + C(VVVGAGGVGK)   <- 反筛 off-target 1
-  mhc_apo.pdb     A(HLA) + B(b2m)                    <- 反筛 off-target 2
+Builds the three target states from 7OW6 (G12D) and 7OW5 (WT):
+  pmhc_g12d.pdb   A(HLA) + B(b2m) + C(VVVGADGVGK)   <- design target
+  pmhc_wt.pdb     A(HLA) + B(b2m) + C(VVVGAGGVGK)   <- off-target 1
+  mhc_apo.pdb     A(HLA) + B(b2m)                   <- off-target 2
 
-纯 Python + 无依赖，只读 .pdb 格式（不是 .cif）。
 Pure Python, no dependencies. Reads .pdb only (not .cif).
 
-用法 / Usage:
+Usage / 用法:
     python3 prep_pmhc.py 7ow6.pdb 7ow5.pdb -o targets/
 
-强制自检 / Mandatory self-checks（TfR1 的教训：编号偏移必须自检）:
-  1. 每条链的序列与竞赛给定序列逐位比对
-  2. 报告 PDB 编号 -> 竞赛序列位置的偏移量
-  3. 报告链断裂（缺失残基）
-  4. 报告 G12D 的 Asp 是否真的在肽第 6 位、WT 是否是 Gly
-  5. 报告去掉了哪些链和 HETATM
+Mandatory self-checks. A numbering offset is the quiet killer in this kind of
+work — it fails silently and every downstream residue-level analysis is wrong.
+That was the lesson from TfR1, so nothing here is trusted without checking:
+  1. every chain compared position by position against the competition sequence
+  2. report the offset from PDB numbering to competition position
+  3. report chain breaks (missing residues)
+  4. report whether the G12D Asp really is at peptide position 6, and WT a Gly
+  5. report which chains and HETATM records were dropped
+强制自检：编号偏移必须自检，这是 TfR1 的教训。
 """
 
 import sys
 import argparse
 from collections import OrderedDict
 
-# ---------------------------------------------------------------- 竞赛给定序列
+# ------------------------------------------- sequences given by the competition
 HLA_SEQ = (
     "GSHSMRYFYTSVSRPGRGEPRFIAVGYVDDTQFVRFDSDAASQRMEPRAPWIEQEGPEY"
     "WDQETRNVKAQSQTDRVDLGTLRGYYNQSEDGSHTIQIMYGCDVGPDGRFLRGYRQDAY"
@@ -68,8 +70,11 @@ class Residue:
 
 
 def parse_pdb(path):
-    """返回 OrderedDict: chain_id -> OrderedDict[(resseq, icode)] -> Residue
-    只保留 ATOM 与 MSE 的 HETATM；丢弃水、配体、氢；altloc 只留第一个/A。"""
+    """Return OrderedDict: chain_id -> OrderedDict[(resseq, icode)] -> Residue
+
+    Keeps ATOM records and MSE HETATM; drops water, ligands and hydrogens;
+    keeps only the first/A altloc.
+    """
     chains = OrderedDict()
     dropped_het = set()
     for line in open(path, "r", errors="replace"):
@@ -104,8 +109,11 @@ def chain_seq(residues):
 
 
 def find_offset(pdb_seq, ref_seq, residues):
-    """找 pdb 序列在参考序列中的起始位置。返回 (ref_start_index0, n_match, n_compared)。
-    用简单滑窗而不是全局比对——pMHC 不应有插入缺失。"""
+    """Locate the pdb sequence within the reference.
+
+    Returns (ref_start_index0, n_match, n_compared). A simple sliding window
+    rather than a global alignment: a pMHC should carry no indels.
+    """
     best = (None, -1, 0)
     reslist = list(residues.values())
     for start in range(0, max(1, len(ref_seq) - len(pdb_seq) + 1)):
@@ -124,26 +132,26 @@ def report_chain(label, ch_id, residues, ref_seq, ref_name):
     start, nmatch, ncmp = find_offset(seq, ref_seq, residues)
     ident = 100.0 * nmatch / ncmp if ncmp else 0.0
     first, last = reslist[0], reslist[-1]
-    print(f"  链 {ch_id} / chain {ch_id}  ({label})")
-    print(f"    残基数 / residues      : {len(reslist)}  "
+    print(f"  chain {ch_id} / 链 {ch_id}  ({label})")
+    print(f"    residues / 残基数      : {len(reslist)}  "
           f"({first.resname}{first.resseq} .. {last.resname}{last.resseq})")
-    print(f"    对 {ref_name} 同一性     : {nmatch}/{ncmp} = {ident:.1f}%")
+    print(f"    identity to {ref_name}  : {nmatch}/{ncmp} = {ident:.1f}%")
     if start is not None:
         # uniprot/competition index (1-based) = pdb_resseq + delta
         delta = (start + 1) - first.resseq
-        print(f"    编号偏移 / offset      : 竞赛序列位置 = PDB编号 + {delta}")
+        print(f"    offset / 编号偏移      : competition idx = pdb resnum + {delta}")
         print(f"                             competition idx = pdb resnum + {delta}")
-    # 链断裂
+    # chain breaks
     gaps = []
     for a, b in zip(reslist, reslist[1:]):
         if b.resseq - a.resseq > 1:
-            gaps.append(f"{a.resseq}->{b.resseq} (缺 {b.resseq - a.resseq - 1})")
+            gaps.append(f"{a.resseq}->{b.resseq} (missing {b.resseq - a.resseq - 1})")
     if gaps:
-        print(f"    !! 链断裂 / gaps       : {', '.join(gaps)}")
+        print(f"    !! gaps / 链断裂       : {', '.join(gaps)}")
     else:
-        print(f"    链断裂 / gaps          : 无 / none")
+        print(f"    gaps / 链断裂          : none")
     if ident < 95.0:
-        print(f"    !! 警告：同一性低于 95%，请核对是否取错链 / WARNING: identity < 95%")
+        print(f"    !! WARNING: identity < 95%, check the chain is the right one / 核对链")
     return seq, start, delta if start is not None else None
 
 
@@ -182,42 +190,42 @@ def main():
                                ("WT", args.wt_pdb, PEP_WT)):
         print(f"\n===== {tag}  {path} =====")
         chains, dropped = parse_pdb(path)
-        print(f"  文件中的链 / chains in file: {', '.join(chains.keys())}")
+        print(f"  chains in file / 文件中的链: {', '.join(chains.keys())}")
         keep = [args.hla_chain, args.b2m_chain, args.pep_chain]
         extra = [c for c in chains if c not in keep]
         if extra:
-            print(f"  丢弃的链（TCR 等）/ dropped chains: {', '.join(extra)}")
+            print(f"  dropped chains (TCR etc.) / 丢弃的链: {', '.join(extra)}")
         if dropped:
-            print(f"  丢弃的 HETATM / dropped HETATM   : {', '.join(dropped)}")
+            print(f"  dropped HETATM / 丢弃的 HETATM   : {', '.join(dropped)}")
         for c in keep:
             if c not in chains:
-                sys.exit(f"错误：找不到链 {c} / chain {c} not found in {path}")
+                sys.exit(f"error: chain {c} not found in {path} / 找不到链")
 
         report_chain("HLA-A*11:01 heavy", args.hla_chain,
-                     chains[args.hla_chain], HLA_SEQ, "竞赛 HLA 序列")
+                     chains[args.hla_chain], HLA_SEQ, "competition HLA")
         report_chain("beta2-microglobulin", args.b2m_chain,
-                     chains[args.b2m_chain], B2M_SEQ, "竞赛 b2m 序列")
+                     chains[args.b2m_chain], B2M_SEQ, "competition b2m")
         pep_seq, _, _ = report_chain("peptide", args.pep_chain,
-                                     chains[args.pep_chain], pep_ref, f"{tag} 肽序列")
+                                     chains[args.pep_chain], pep_ref, f"{tag} peptide")
 
-        # 肽第 6 位专项检查
+        # dedicated check on peptide position 6
         peplist = list(chains[args.pep_chain].values())
         if len(peplist) == 10:
             p6 = peplist[5]
             want = "D" if tag == "G12D" else "G"
-            ok = "OK" if p6.one == want else "!! 不符 / MISMATCH"
-            print(f"    肽第6位 / peptide P6   : {p6.resname}{p6.resseq} "
-                  f"= {p6.one} (应为 {want}) {ok}")
+            ok = "OK" if p6.one == want else "!! MISMATCH / 不符"
+            print(f"    peptide P6 / 肽第6位   : {p6.resname}{p6.resseq} "
+                  f"= {p6.one} (expected {want}) {ok}")
         else:
-            print(f"    !! 肽只有 {len(peplist)} 个残基，不是 10 个 —— "
-                  f"晶体可能缺坐标 / peptide has {len(peplist)} residues, not 10")
-            print(f"       实际序列 / observed: {pep_seq}")
-            print(f"       7OW4 就缺 P5/P6；若 7OW6 也缺，必须换结构或补建")
+            print(f"    !! peptide has {len(peplist)} residues, not 10 — "
+                  f"the crystal may be missing coordinates / 晶体可能缺坐标")
+            print(f"       observed / 实际序列: {pep_seq}")
+            print(f"       7OW4 is missing P5/P6; if 7OW6 is too, use another structure")
 
         results[tag] = chains
 
-    # ------------------------------------------------------------- 写出三个靶标
-    print("\n===== 写出靶标 / writing targets =====")
+    # ------------------------------------------------- write the three targets
+    print("\n===== writing targets / 写出靶标 =====")
     g = results["G12D"]
     w = results["WT"]
     ids3 = [args.hla_chain, args.b2m_chain, args.pep_chain]
@@ -234,9 +242,9 @@ def main():
     for fname, chains, ids, hdr in jobs:
         p = os.path.join(args.outdir, fname)
         n = write_pdb(p, chains, ids, hdr)
-        print(f"  {p:28s} 链 {','.join(ids):8s} {n:6d} 原子 / atoms")
+        print(f"  {p:28s} chains {','.join(ids):8s} {n:6d} atoms")
 
-    print("\n下一步 / next: python3 hotspots_pmhc.py "
+    print("\nnext / 下一步: python3 hotspots_pmhc.py "
           f"{os.path.join(args.outdir, 'pmhc_g12d.pdb')}")
 
 

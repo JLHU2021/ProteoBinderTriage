@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
 """
-Challenge 5 · 热点分析 / Hotspot analysis for KRAS G12D pMHC
+Challenge 5 · Hotspot analysis for KRAS G12D pMHC / 热点分析
 
-目的 / Purpose:
-  这道题的三个目标要求结合面以**肽**为主。贴在 a1/a2 螺旋上的设计
-  会同时结合 WT 和空 MHC，三项全败。本脚本用 SASA 找出：
-    (1) 肽上真正朝外的残基 —— 必须打的地方
-    (2) 紧贴肽的槽沿残基 —— 可以辅助，但不能占主导
-    (3) 禁区（b2m / a3 / 槽底）—— 绝不能碰
+Purpose:
+  All three objectives require a peptide-centric interface. A binder sitting on
+  the a1/a2 helices binds wild-type peptide and empty MHC just as well, so it
+  fails all three at once. This script uses SASA to find:
+    (1) peptide residues genuinely facing out   — where the binder must land
+    (2) groove-rim residues next to the peptide — supporting contact, not the bulk
+    (3) forbidden surface (b2m / a3 / groove floor) — never to be touched
+  三个目标要求结合面以肽为主；贴在螺旋上的设计三项全败。
 
-  The three objectives require a peptide-centric interface. A binder sitting
-  on the a1/a2 helices binds WT and empty MHC too, failing all three.
+Self-implemented Shrake-Rupley; numpy only. The single-atom case is checked
+against its closed form (120.76 A^2) before any of these numbers are trusted.
 
-自实现 Shrake-Rupley，只依赖 numpy。
-Self-implemented Shrake-Rupley; numpy only.
-
-用法 / Usage:
+Usage / 用法:
     python3 hotspots_pmhc.py targets/pmhc_g12d.pdb
     python3 hotspots_pmhc.py targets/pmhc_g12d.pdb --probe 1.4 --n-points 960
 """
@@ -62,7 +61,7 @@ def load(path):
 
 
 def sphere_points(n):
-    """黄金螺旋 / golden-spiral points on unit sphere"""
+    """Golden-spiral points on the unit sphere."""
     i = np.arange(0, n, dtype=float) + 0.5
     phi = np.arccos(1 - 2 * i / n)
     theta = np.pi * (1 + 5 ** 0.5) * i
@@ -72,7 +71,7 @@ def sphere_points(n):
 
 
 def shrake_rupley(coords, radii, probe=1.4, n_points=960, chunk=400):
-    """返回每个原子的 SASA (A^2)"""
+    """Return the SASA of each atom, in A^2."""
     n = len(coords)
     R = radii + probe
     sph = sphere_points(n_points)
@@ -81,7 +80,7 @@ def shrake_rupley(coords, radii, probe=1.4, n_points=960, chunk=400):
     for s in range(0, n, chunk):
         e = min(s + chunk, n)
         sub = coords[s:e]
-        # 邻居：中心距 < Ri + Rj
+        # neighbours: centre distance < Ri + Rj
         d = np.linalg.norm(sub[:, None, :] - coords[None, :, :], axis=2)
         cutoff = R[s:e, None] + R[None, :]
         neigh_mask = (d < cutoff) & (d > 1e-6)
@@ -108,18 +107,18 @@ def main():
     ap.add_argument("--probe", type=float, default=1.4)
     ap.add_argument("--n-points", type=int, default=960)
     ap.add_argument("--rim-dist", type=float, default=6.0,
-                    help="槽沿残基到肽的最大距离 / max dist from peptide (A)")
+                    help="max distance from the peptide for a rim residue, A / 槽沿最大距离")
     ap.add_argument("--rim-rsa", type=float, default=25.0,
-                    help="槽沿残基最小 RSA%% / min RSA for rim residues")
+                    help="min RSA%% for a rim residue / 槽沿残基最小 RSA")
     args = ap.parse_args()
 
     coords, radii, meta = load(args.pdb)
-    print(f"读入 / loaded: {len(coords)} 原子 atoms from {args.pdb}")
+    print(f"loaded / 读入: {len(coords)} atoms from {args.pdb}")
 
-    print("计算 SASA（约 1-2 分钟）/ computing SASA ...")
+    print("computing SASA, about 1-2 min / 计算 SASA ...")
     atom_sasa = shrake_rupley(coords, radii, args.probe, args.n_points)
 
-    # ---- 按残基汇总 / aggregate per residue
+    # ---- aggregate per residue / 按残基汇总
     res = OrderedDict()
     for i, (ch, rs, rn, an) in enumerate(meta):
         k = (ch, rs)
@@ -139,51 +138,52 @@ def main():
     hla = [(k, v) for k, v in res.items() if k[0] == args.hla_chain]
     b2m = [(k, v) for k, v in res.items() if k[0] == args.b2m_chain]
 
-    # ================================================== 1. 肽 / peptide
+    # ================================================== 1. peptide / 肽
     print("\n" + "=" * 72)
-    print("1. 肽的暴露情况 / peptide exposure"
-          "   —— 结合面必须以这些残基为主")
+    print("1. Peptide exposure / 肽的暴露情况"
+          "   — the interface must be built on these residues")
     print("=" * 72)
-    print(f"{'位置':>4} {'残基':>6} {'总SASA':>8} {'侧链SASA':>9} {'RSA%':>7}  判定 / verdict")
+    print(f"{'pos':>4} {'res':>6} {'SASA':>8} {'scSASA':>9} {'RSA%':>7}  verdict")
     pep_exposed = []
     for n, (k, v) in enumerate(pep, start=1):
         if v["rsa"] >= 25:
-            verdict = "朝外 up   <<< 主要抓手"
+            verdict = "up        <<< main handhold"
         elif v["rsa"] >= 10:
-            verdict = "半露 partial"
+            verdict = "partial"
         else:
-            verdict = "埋藏 buried (槽内)"
+            verdict = "buried (in the groove)"
         if v["rsa"] >= 10:
             pep_exposed.append((n, k, v))
         print(f"P{n:<3d} {v['resname']}{k[1]:<4d} {v['sasa']:8.1f} "
               f"{v['sc_sasa']:9.1f} {v['rsa']:7.1f}  {verdict}")
 
-    # P6 定位
+    # locate P6
     p6 = None
     for n, k, v in [(n, k, v) for n, (k, v) in enumerate(pep, start=1)]:
         if n == 6:
             p6 = (k, v)
     if p6 is None:
-        sys.exit("!! 找不到肽第 6 位 / peptide P6 missing — 检查晶体是否缺坐标")
+        sys.exit("!! peptide P6 missing — check the crystal for absent coordinates / 缺坐标")
     p6k, p6v = p6
-    print(f"\n突变位点 P6 = {p6v['resname']}{p6k[1]}  RSA {p6v['rsa']:.1f}%  "
-          f"侧链 SASA {p6v['sc_sasa']:.1f} A^2")
+    print(f"\nmutated site P6 = {p6v['resname']}{p6k[1]}  RSA {p6v['rsa']:.1f}%  "
+          f"side-chain SASA {p6v['sc_sasa']:.1f} A^2")
     if p6v["sc_sasa"] < 10:
-        print("   !! P6 侧链几乎完全埋藏 —— 直接接触 Asp6 很困难，")
-        print("      特异性可能只能靠间接静电（见 Nat Commun 2022 的 TCR 结构）")
+        print("   !! the P6 side chain is almost fully buried — reaching Asp6")
+        print("      directly is unrealistic; specificity will have to come from")
+        print("      indirect electrostatics (cf. the Nat Commun 2022 TCR structure)")
     else:
-        print("   P6 侧链有可及面 —— 应尽量让设计直接接触其羧基")
+        print("   the P6 side chain is accessible — aim the design at its carboxylate")
 
-    # P6 侧链原子坐标（用于算距离）
+    # P6 side-chain atom coordinates, for the distance calculations
     p6_sc = np.array([coords[i] for i, (ch, rs, rn, an) in enumerate(meta)
                       if (ch, rs) == p6k and an not in BACKBONE])
     if len(p6_sc) == 0:
         p6_sc = p6v["xyz"]
 
-    # ================================================== 2. 槽沿 / groove rim
+    # ================================================== 2. groove rim / 槽沿
     print("\n" + "=" * 72)
-    print(f"2. 槽沿残基 / groove rim  (距肽 < {args.rim_dist} A, RSA >= {args.rim_rsa}%)")
-    print("   —— 可作辅助接触，但不能让界面以这些为主")
+    print(f"2. Groove rim / 槽沿残基  (< {args.rim_dist} A from peptide, RSA >= {args.rim_rsa}%)")
+    print("   — usable as supporting contact, but must not dominate the interface")
     print("=" * 72)
     pep_xyz = np.vstack([v["xyz"] for k, v in pep])
     rim = []
@@ -193,32 +193,33 @@ def main():
             d6 = np.linalg.norm(v["xyz"][:, None, :] - p6_sc[None, :, :], axis=2).min()
             rim.append((k, v, d, d6))
     rim.sort(key=lambda x: x[3])
-    print(f"{'残基':>8} {'RSA%':>7} {'距肽':>7} {'距P6侧链':>9}")
+    print(f"{'residue':>8} {'RSA%':>7} {'dPep':>7} {'dP6sc':>9}")
     for k, v, d, d6 in rim:
         print(f"{v['resname']}{k[1]:<5d} {v['rsa']:7.1f} {d:7.2f} {d6:9.2f}")
-    print(f"共 {len(rim)} 个 / {len(rim)} rim residues")
+    print(f"{len(rim)} rim residues / 共 {len(rim)} 个")
 
-    # ================================================== 3. 禁区 / forbidden
+    # ============================================== 3. forbidden / 禁区
     print("\n" + "=" * 72)
-    print("3. 禁区 / forbidden surface —— 设计不得接触")
+    print("3. Forbidden surface / 禁区 — the design must not touch these")
     print("=" * 72)
-    print(f"  b2m 链 {args.b2m_chain}: {len(b2m)} 残基 —— 三种构建体完全相同")
+    print(f"  b2m chain {args.b2m_chain}: {len(b2m)} residues — identical in all three constructs")
     a3 = [k for k, v in hla if k[1] >= 182]
-    print(f"  a3 结构域 (HLA >= 182 近似): {len(a3)} 残基 —— 同上")
-    print("  C 端 Twin-Strep 标签: 结合标签不计分（题目明确）")
-    print("  这些在验收脚本里用作硬性排除条件，不在设计阶段做约束，")
-    print("  所以热点必须压在肽上，让 hallucination 没有理由跑去别处。")
+    print(f"  a3 domain (HLA >= 182, approx): {len(a3)} residues — likewise")
+    print("  C-terminal Twin-Strep tag: binding the tag does not score")
+    print("  These are hard exclusions in the acceptance script, not constraints")
+    print("  during design — which is why the hotspots have to sit on the peptide,")
+    print("  leaving hallucination no reason to wander off to anywhere else.")
 
-    # ================================================== 4. 热点输出
+    # ================================================== 4. hotspot output
     print("\n" + "=" * 72)
-    print("4. BindCraft 热点字符串 / hotspot strings")
+    print("4. BindCraft hotspot strings / 热点字符串")
     print("=" * 72)
 
     def span(keys):
         pts = np.vstack([res[k]["xyz"] for k in keys])
         return np.linalg.norm(pts[:, None, :] - pts[None, :, :], axis=2).max()
 
-    # --- set A: 以 Asp6 为中心 / Asp6-centred
+    # --- set A: centred on Asp6 / 以 Asp6 为中心
     setA = [p6k]
     for n, k, v in pep_exposed:
         if k == p6k:
@@ -229,22 +230,23 @@ def main():
     for k, v, d, d6 in rim[:3]:
         setA.append(k)
     sA = ",".join(f"{k[0]}{k[1]}" for k in setA)
-    print(f"\n  组A / set A  (以 P6 为中心 / Asp6-centred)")
+    print(f"\n  set A / 组A  (centred on P6)")
     print(f"    {sA}")
-    print(f"    成员 {len(setA)} 个，跨度 {span(setA):.1f} A")
+    print(f"    {len(setA)} members, span {span(setA):.1f} A")
 
-    # --- set B: 整条肽的暴露面 / whole peptide face
+    # --- set B: the whole exposed peptide face / 整条肽的暴露面
     setB = [k for n, k, v in pep_exposed]
     for k, v, d, d6 in rim[:2]:
         if k not in setB:
             setB.append(k)
     sB = ",".join(f"{k[0]}{k[1]}" for k in setB)
-    print(f"\n  组B / set B  (整条肽暴露面 / whole exposed peptide face)")
+    print(f"\n  set B / 组B  (whole exposed peptide face)")
     print(f"    {sB}")
-    print(f"    成员 {len(setB)} 个，跨度 {span(setB):.1f} A")
+    print(f"    {len(setB)} members, span {span(setB):.1f} A")
 
-    print("\n  说明：BindCraft 热点跨度建议 <= 20-25 A。超了就手工删掉最远的。")
-    print("  两组各分 2 张卡。组A 赌直接接触 Asp6，组B 赌整体肽特异性。")
+    print("\n  Note: BindCraft hotspot span should stay <= 20-25 A; if it is over,")
+    print("  drop the most distant member by hand. Two GPUs per set: set A bets on")
+    print("  direct contact with Asp6, set B on specificity for the peptide overall.")
 
 
 if __name__ == "__main__":
