@@ -51,10 +51,18 @@ CB–CB. At 20 Å, a design lying on the α1/α2 helices more than a dozen ångs
 from the peptide still "satisfies" hotspots written on the peptide, so the
 hotspot string carries almost no weight in the loss.
 
-Measured, not inferred: `Trajectory_WrongHotspot = 0` across 11 relaxed
-trajectories — nothing was ever rejected for landing in the wrong place —
-while the median peptide share of the interface was 12.9% and not one design
-reached the side chain of the mutated residue (closest approach 4.85 Å).
+A related trap: the run log will not tell you that this went wrong. BindCraft's
+failure CSV carries a `Trajectory_WrongHotspot` column, and it read 0 for every
+run here — but that zero is structural, not evidence. In the version used for
+these runs the column is created by `generate_filter_pass_csv` and never
+incremented: the six other trajectory counters each have an explicit
+`update_failures` call in `functions/colabdesign_utils.py`, this one has none,
+and no shipped filter carries that name. A design that lands nowhere near its
+hotspots is therefore never recorded as having done so.
+
+What was measured is the interface itself: a median peptide share of 12.9%, and
+not one design reaching the side chain of the mutated residue — closest approach
+4.85 Å.
 
 Tightening to `inter_contact_distance: 10.0` with `weights_con_inter: 2.0`
 raised the median peptide share from ~14.9% to ~20%, reproducibly, in two
