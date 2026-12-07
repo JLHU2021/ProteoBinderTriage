@@ -10,11 +10,10 @@ binders are worth an experiment, and records why the rest were dropped.
 Generating candidates is the easy part. Deciding which twenty of several hundred
 to put in front of a wet lab, and being able to say why each of the others was
 dropped, is where the work actually is. These are the scripts I used to do that
-across three targets in the Anthropic × Adaptyv 2026 design challenge.
+across the five targets of the Anthropic × Adaptyv 2026 design challenge.
 
-The same pipeline was applied across five targets in that challenge (EGFR domain
-III, TNF-α, GLP-1R, transferrin receptor 1, and a KRAS G12D–HLA-A\*11:01
-peptide–MHC complex); the submitted designs are public at
+Those targets were EGFR domain III, TNF-α, GLP-1R, transferrin receptor 1, and a
+KRAS G12D–HLA-A\*11:01 peptide–MHC complex; the submitted designs are public at
 [proteinbase.com/jiliang-hu](https://proteinbase.com/jiliang-hu). Experimental
 results are scheduled for publication in January 2027 — see
 [Honest limitations](#honest-limitations).
@@ -67,6 +66,12 @@ not one design reaching the side chain of the mutated residue — closest approa
 Tightening to `inter_contact_distance: 10.0` with `weights_con_inter: 2.0`
 raised the median peptide share from ~14.9% to ~20%, reproducibly, in two
 independent length ranges.
+
+Two caveats on that number. The ~14.9% baseline is the control arm of that
+matched comparison; the 12.9% quoted above is the median of an earlier batch, so
+the two are not the same population and should not be read as a before/after
+pair. And the two parameters were changed together, so the improvement cannot be
+attributed to either one on its own — no 2×2 was run.
 
 ---
 
@@ -134,7 +139,8 @@ its own.
 
 ## What the data said, including where it contradicted me
 
-- **Hit rates.** Random new backbones hit at roughly 2–3%; resampling a backbone
+- **In silico hit rates (counter-screen pass rates).** Random new backbones
+  hit at roughly 2–3%; resampling a backbone
   that has already produced a hit, 10–15%. Backbones that produce keep
   producing; one that has produced nothing stays empty across 20 sequences. The
   highest-value action is therefore to resample a proven backbone, not to search
